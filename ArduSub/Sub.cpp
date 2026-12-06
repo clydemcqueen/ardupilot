@@ -182,6 +182,7 @@ void Sub::run_rate_controller()
         // run low level rate controllers that only require IMU data and set loop time
         attitude_control.rate_controller_run();
     }
+    attitude_control.rate_controller_target_reset();
 }
 
 // 50 Hz tasks
