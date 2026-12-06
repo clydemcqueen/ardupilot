@@ -11,6 +11,7 @@
 #include <AC_PID/AC_PID.h>
 #include <AC_PID/AC_P.h>
 #include <AP_BoardConfig/AP_BoardConfig.h>
+#include <AP_Scripting/AP_Scripting_config.h>
 
 #define AC_ATTITUDE_CONTROL_ANGLE_P                     4.5f             // default angle P gain for roll, pitch and yaw
 
@@ -506,6 +507,11 @@ public:
 
     // get the slew rate value for roll, pitch and yaw, for oscillation detection in lua scripts
     void get_rpy_srate(float &roll_srate, float &pitch_srate, float &yaw_srate);
+
+#if AP_EXTERNAL_BINDING_ENABLED
+    // timed scripting sysid actuator offset (auto-cleared after timeout)
+    void set_sysid_actuator(const Vector3f &cmd);
+#endif
     
     // Sets the roll and pitch rate shaping time constant
     void set_roll_pitch_rate_tc(float input_tc) { _rate_rp_tc = input_tc; }
@@ -655,6 +661,11 @@ protected:
     // This is a unitless signal added post-PID for excitation purposes and is reset every loop.
     // It is reset to zero immediately after it is used.
     Vector3f            _actuator_sysid;
+
+#if AP_EXTERNAL_BINDING_ENABLED
+    Vector3f            _actuator_sysid_ext;
+    uint32_t            _actuator_sysid_ext_ms;
+#endif
 
     // This represents a quaternion attitude error in the body frame, used for inertial frame reset handling.
     Quaternion          _attitude_ang_error;

@@ -473,6 +473,9 @@ public:
     // Retrieves current target acceleration (NED frame, m/s²) including any scripted offset.
     // Used in LUA
     bool get_accel_target(Vector3f &accel_target_NED_mss);
+
+    // Returns the slew rate of the vertical acceleration PID for oscillation detection in LUA.
+    float get_accel_d_srate() const { return _pid_accel_d_m.get_slew_rate(); }
 #endif
 
     // Sets NE offset targets in meters, m/s, and m/s².

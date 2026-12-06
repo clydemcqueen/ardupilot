@@ -21,6 +21,8 @@ extern const AP_HAL::HAL& hal;
 // lean angle max (in degrees) for all vehicles
 #define AC_ATTITUDE_CONTROL_ANGLE_LIMIT_MAX 80.0        // lean angle max in degrees
 
+#define AC_ATTITUDE_CONTROL_SYSID_EXT_TIMEOUT_MS 500    // timeout in ms for scripting sysid actuator override
+
 // default angle max for all vehicles
 #ifndef AC_ATTITUDE_CONTROL_ANGLE_MAX_DEFAULT
  # define AC_ATTITUDE_CONTROL_ANGLE_MAX_DEFAULT 30.0f   // default max lean angle in degrees
@@ -303,6 +305,10 @@ void AC_AttitudeControl::relax_attitude_controllers()
 
     // Reset the I terms
     reset_rate_controller_I_terms();
+#if AP_EXTERNAL_BINDING_ENABLED
+    _actuator_sysid_ext.zero();
+    _actuator_sysid_ext_ms = 0;
+#endif
     // finally update the attitude target
     publish_ang_vel_body_rads(gyro);
 }
@@ -327,6 +333,15 @@ void AC_AttitudeControl::rate_controller_target_reset()
 {
     _sysid_ang_vel_body_rads.zero();
     _actuator_sysid.zero();
+#if AP_EXTERNAL_BINDING_ENABLED
+    const uint32_t now_ms = AP_HAL::millis();
+    if (_actuator_sysid_ext_ms != 0 && (now_ms - _actuator_sysid_ext_ms) < AC_ATTITUDE_CONTROL_SYSID_EXT_TIMEOUT_MS) {
+        _actuator_sysid = _actuator_sysid_ext;
+    } else {
+        _actuator_sysid_ext_ms = 0;
+        _actuator_sysid_ext.zero();
+    }
+#endif
     _pd_scale = VECTORF_111;
     _i_scale = VECTORF_111;
     _angle_P_scale = VECTORF_111;
@@ -1585,3 +1600,19 @@ void AC_AttitudeControl::get_rpy_srate(float &roll_srate, float &pitch_srate, fl
     pitch_srate = get_rate_pitch_pid().get_pid_info().slew_rate;
     yaw_srate = get_rate_yaw_pid().get_pid_info().slew_rate;
 }
+
+#if AP_EXTERNAL_BINDING_ENABLED
+void AC_AttitudeControl::set_sysid_actuator(const Vector3f &cmd)
+{
+    if (cmd.is_zero()) {
+        _actuator_sysid_ext.zero();
+        _actuator_sysid_ext_ms = 0;
+        _actuator_sysid.zero();
+        return;
+    }
+    _actuator_sysid_ext = cmd;
+    const uint32_t now_ms = AP_HAL::millis();
+    _actuator_sysid_ext_ms = (now_ms == 0) ? 1 : now_ms;
+    _actuator_sysid = cmd;
+}
+#endif
