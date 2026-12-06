@@ -1933,6 +1933,97 @@ class AutoTestSub(vehicle_test_suite.TestSuite):
 
         self.disarm_vehicle()
 
+    def LuaAutoTune(self):
+        """Test deterministic Phase-1 Lua auto-tuner on 8-thruster CONST_POS_MODE ROV"""
+        self.context_collect("STATUSTEXT")
+
+        self.customise_SITL_commandline(
+            [],
+            model="vectored_6dof",
+            defaults_filepath=self.model_defaults_filepath('vectored_6dof'),
+        )
+
+        self.install_example_script_context("sub_autotune.lua")
+        self.set_parameters({
+            "SCR_ENABLE": 1,
+            "GPS1_TYPE": 0,
+            "EK3_SRC1_POSXY": 0,
+            "EK3_SRC1_VELXY": 0,
+        })
+        self.reboot_sitl()
+        self.wait_text("SATU: loaded", check_context=True, timeout=20)
+        self.set_rc_default()
+        self.wait_ready_to_arm_const_pos()
+        self.set_parameter("SATU_ENABLE", 1)
+        self.arm_vehicle()
+
+        self.dive(-5, mode="ALT_HOLD")
+
+        scrambled = {
+            "ATC_RAT_RLL_P": 0.02,
+            "ATC_RAT_PIT_P": 0.50,
+            "ATC_RAT_YAW_P": 0.03,
+            "PSC_D_ACC_P": 0.25,
+            "PSC_D_POS_P": 0.50,
+        }
+        self.set_parameters(scrambled)
+
+        # Run 1: tune from scrambled high/low gains and verify undo/restore
+        self.context_clear_collection("STATUSTEXT")
+        self.set_parameter("SATU_CMD", 1)
+        self.wait_text("SATU: done", check_context=True, timeout=90)
+        if self.statustext_in_collections("SATU: restored") is not None:
+            raise NotAchievedException("AutoTune aborted unexpectedly during run 1")
+
+        for pname, expected_range in [
+            ("ATC_RAT_RLL_P", (0.019, 0.61)),
+            ("ATC_RAT_PIT_P", (0.019, 0.61)),
+            ("ATC_RAT_YAW_P", (0.019, 0.61)),
+            ("PSC_D_ACC_P", (0.019, 0.21)),
+            ("PSC_D_POS_P", (0.99, 5.01)),
+        ]:
+            val = self.get_parameter(pname)
+            self.progress(f"Tuned {pname} = {val}")
+            if not (expected_range[0] <= val <= expected_range[1]):
+                raise NotAchievedException(f"{pname}={val} out of expected range {expected_range}")
+            if abs(val - scrambled[pname]) < 1e-3:
+                raise NotAchievedException(f"{pname} stayed at scrambled value {val}")
+
+        att = self.assert_receive_message('ATTITUDE', timeout=5)
+        if abs(math.degrees(att.roll)) > 20 or abs(math.degrees(att.pitch)) > 20:
+            raise NotAchievedException(f"Excessive attitude after tune: roll={att.roll} pitch={att.pitch}")
+        alt = self.get_altitude(relative=True)
+        if not (-9.0 <= alt <= -2.0):
+            raise NotAchievedException(f"Depth out of bounds after tune: alt={alt}")
+
+        self.context_clear_collection("STATUSTEXT")
+        self.set_parameter("SATU_CMD", 3)
+        self.wait_text("SATU: restored", check_context=True, timeout=10)
+        for pname, orig_val in scrambled.items():
+            got = self.get_parameter(pname)
+            if abs(got - orig_val) > 1e-5:
+                raise NotAchievedException(f"Undo failed for {pname}: want {orig_val}, got {got}")
+
+        # Run 2: tune again and save to flash, verify persistence across reboot
+        self.context_clear_collection("STATUSTEXT")
+        self.set_parameter("SATU_CMD", 1)
+        self.wait_text("SATU: done", check_context=True, timeout=90)
+        if self.statustext_in_collections("SATU: restored") is not None:
+            raise NotAchievedException("AutoTune aborted unexpectedly during run 2")
+
+        tuned_snapshot = {pname: self.get_parameter(pname) for pname in scrambled}
+        self.context_clear_collection("STATUSTEXT")
+        self.set_parameter("SATU_CMD", 2)
+        self.wait_text("SATU: saved", check_context=True, timeout=10)
+
+        self.disarm_vehicle()
+        self.reboot_sitl()
+        self.wait_ready_to_arm_const_pos()
+        for pname, saved_val in tuned_snapshot.items():
+            got = self.get_parameter(pname)
+            if abs(got - saved_val) > 1e-4:
+                raise NotAchievedException(f"Save persistence failed for {pname}: want {saved_val}, got {got}")
+
     def tests(self):
         '''return list of all tests'''
         ret = super(AutoTestSub, self).tests()
@@ -1986,6 +2077,7 @@ class AutoTestSub(vehicle_test_suite.TestSuite):
             self.IgnoreGPSDrift,
             self.GuidedPosVelAccel,
             self.GuidedAboveTerrain,
+            self.LuaAutoTune,
         ])
 
         return ret
